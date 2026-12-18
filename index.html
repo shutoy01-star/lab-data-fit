@@ -1,0 +1,354 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>実験データ解析</title>
+<meta name="claude:search" content="実験レポート向けのデータ解析ツール。測定値を貼り付けると最小二乗法で直線・2次・指数・べき乗の近似を行い、誤差棒と残差つきのグラフを描いてPNGで保存できる。パラメータの不確かさ、決定係数、χ²を有効数字をそろえて表示し、誤差の伝播も計算する。グラフ用紙のような淡い地にマゼンタの近似曲線、同じ処理をするPythonコードも書き出せる最小二乗法・カーブフィッティング・誤差伝播の計算機。">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Overpass:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fbfbf2,#0d1c24);--sea:light-dark(#bfe3ee,#123441);--ink:light-dark(#13242e,#e6eef0);--mut:light-dark(#4f6470,#9fb4bd);--line:light-dark(#d9d3c2,#24414d);--grid:light-dark(#e9dcc7,#1d3540);--brown:light-dark(#a8551b,#e39a62);--mag:light-dark(#c4106f,#ff5fae);--card:light-dark(#ffffff,#12262f)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Overpass,"Hiragino Sans","Hiragino Kaku Gothic ProN","Noto Sans JP","Yu Gothic",sans-serif;overflow-x:clip}
+button,input,select,textarea{font:inherit;color:inherit}button{cursor:pointer}
+:focus-visible{outline:3px solid var(--mag);outline-offset:2px}
+pre,.scroll{overflow-x:auto}code{overflow-wrap:anywhere}
+.wrap{max-width:1240px;margin:0 auto;padding:0 16px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+.top{background:var(--sea)}
+.top .wrap{padding-top:22px;padding-bottom:18px;display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:10px 24px}
+h1{font-size:40px;line-height:1.05;font-weight:800;margin:0}
+.top p{margin:6px 0 0;color:var(--mut);max-width:60ch}
+.nav{display:flex;gap:8px;flex-wrap:wrap}
+.nav a{min-height:44px;display:inline-flex;align-items:center;padding:0 14px;border-radius:10px;background:var(--card);color:var(--ink);text-decoration:none;font-weight:600;border:1.5px solid var(--line)}
+</style>
+<header class="top"><div class="wrap">
+ <div><h1>実験データ解析</h1><p>測定値を貼り付けると、最小二乗法で近似し、誤差棒つきのグラフと結果の文章を作ります。</p></div>
+ <nav class="nav"><a href="#fit">近似とグラフ</a><a href="#prop">誤差の伝播</a></nav>
+</div></header>
+
+<style>
+.grid2{display:grid;grid-template-columns:minmax(0,1fr);gap:20px;padding:20px 0 8px}
+@media(min-width:900px){.grid2{grid-template-columns:minmax(0,380px) minmax(0,1fr)}}
+.panel{background:var(--card);border:1.5px solid var(--line);border-radius:14px;padding:16px}
+h2{font-size:24px;line-height:1.15;margin:0 0 6px;font-weight:800}
+h3{font-size:17px;margin:16px 0 6px}
+label{display:block;font-size:14px;font-weight:600;margin:12px 0 4px}
+input,select,textarea{width:100%;min-height:44px;font-size:16px;padding:8px 10px;border-radius:10px;border:1.5px solid var(--line);background:var(--bg)}
+textarea{min-height:190px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:15px;line-height:1.45;resize:vertical}
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px}
+.help{font-size:14px;color:var(--mut);margin:4px 0 0}.err{font-size:14px;color:var(--mag);margin:6px 0 0;font-weight:600}
+.ck{display:flex;align-items:center;gap:10px;font-weight:600;margin:10px 0 0;min-height:36px}.ck input{width:22px;min-height:22px;height:22px;flex:none}
+.row{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.btn{min-height:44px;padding:0 16px;border-radius:10px;border:0;background:var(--ink);color:var(--bg);font-weight:700}
+.btn.ghost{background:none;color:var(--ink);border:1.5px solid var(--line)}
+.upl{position:relative;display:inline-flex;align-items:center}.upl input{position:absolute;opacity:0;width:1px;height:1px}
+.sample{display:inline-block;font-size:13px;color:var(--brown);font-weight:600}
+</style>
+<main class="wrap" id="fit">
+<div class="grid2">
+ <section class="panel" aria-label="データと設定">
+  <h2>データ</h2>
+  <p class="help">Excelからコピーした表や、CSVをそのまま貼れます。列は左から <b>x</b>、<b>y</b>、<b>yの誤差</b>（任意）、<b>xの誤差</b>（任意）。1行目が見出しでもかまいません。</p>
+  <textarea id="data" spellcheck="false" aria-label="測定データ"></textarea>
+  <p class="sample" id="sample-note">サンプルデータ（オームの法則の例）が入っています</p>
+  <p class="err" id="data-err"></p>
+  <div class="row"><label class="btn ghost upl" for="file" style="margin:0">CSVを読み込む<input id="file" type="file" accept=".csv,.txt,.tsv,text/csv,text/plain"></label><button class="btn ghost" id="clear">空にする</button></div>
+  <h3>軸</h3>
+  <div class="two"><div><label for="xn">xの名前</label><input id="xn"></div><div><label for="xu">xの単位</label><input id="xu"></div></div>
+  <div class="two"><div><label for="yn">yの名前</label><input id="yn"></div><div><label for="yu">yの単位</label><input id="yu"></div></div>
+  <h3>近似</h3>
+  <label for="model">モデル</label>
+  <select id="model"><option value="line">直線 y = ax + b</option><option value="origin">原点を通る直線 y = ax</option><option value="poly2">2次 y = ax² + bx + c</option><option value="exp">指数 y = A·e^(Bx)</option><option value="power">べき乗 y = A·x^B</option><option value="none">近似しない（点だけ）</option></select>
+  <label class="ck"><input type="checkbox" id="useS">yの誤差で重み付けする</label>
+  <p class="help" id="w-help">誤差の列があるとき、誤差の小さい点を重く扱います。誤差はそのまま不確かさとして使います（scipy の absolute_sigma=True と同じ）。</p>
+  <div class="two"><label class="ck"><input type="checkbox" id="logx">x を対数目盛</label><label class="ck"><input type="checkbox" id="logy">y を対数目盛</label></div>
+ </section>
+
+<style>
+.plotbox{background:var(--card);border:1.5px solid var(--line);border-radius:14px;padding:12px 12px 4px}
+#plot{display:block;width:100%}
+.res{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:10px;margin:14px 0 0}
+.stat{background:var(--card);border:1.5px solid var(--line);border-radius:12px;padding:10px 14px}
+.stat .k{font-size:14px;color:var(--mut)}.stat .v{font-size:22px;font-weight:800;line-height:1.2;overflow-wrap:anywhere}
+.stat .v small{font-size:15px;font-weight:600;color:var(--mut)}
+.say{margin:14px 0 0;background:var(--card);border-left:5px solid var(--mag);border-radius:10px;padding:12px 14px}
+.say p{margin:0}
+</style>
+ <section aria-label="グラフと結果">
+  <div class="plotbox"><svg id="plot" role="img" aria-label="測定値と近似曲線のグラフ"></svg></div>
+  <div class="row"><button class="btn" id="png">グラフをPNGで保存</button><label class="ck" style="margin:0"><input type="checkbox" id="mono" checked>保存は白黒（レポート用）</label></div>
+  <p class="help" id="png-msg"></p>
+  <div class="res" id="res"></div>
+  <div class="say"><p id="say"></p><div class="row" style="margin-top:8px"><button class="btn ghost" id="copy-say">文章をコピー</button></div></div>
+ </section>
+</div>
+
+<style>
+details.py{margin:8px 0 28px;background:var(--card);border:1.5px solid var(--line);border-radius:14px;padding:0 16px}
+details.py summary{min-height:52px;display:flex;align-items:center;font-weight:800;font-size:17px;cursor:pointer}
+details.py pre{background:var(--bg);border-radius:10px;padding:12px;font-size:14px;line-height:1.5;margin:0 0 10px}
+</style>
+<details class="py"><summary>同じ処理をするPythonのコード</summary>
+ <p class="help" style="margin-top:0">numpy・scipy・matplotlib を使います。グラフの日本語が文字化けするときは、<code>pip install japanize-matplotlib</code> して2行目の # を外してください。</p>
+ <pre><code id="pycode"></code></pre>
+ <div class="row" style="margin:0 0 14px"><button class="btn ghost" id="copy-py">コードをコピー</button></div>
+</details>
+</main>
+
+<style>
+.propband{background:var(--sea);padding:28px 0 36px}
+.pgrid{display:grid;grid-template-columns:minmax(0,1fr);gap:20px}
+@media(min-width:900px){.pgrid{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}}
+.vrow{display:grid;grid-template-columns:5em minmax(0,1fr) 1.6em minmax(0,1fr);gap:6px;align-items:center;margin-top:8px}
+.vrow b{overflow-wrap:anywhere}
+.big{font-size:34px;font-weight:800;line-height:1.1;margin:6px 0 4px;overflow-wrap:anywhere}
+.bars{margin-top:12px}.bar{display:grid;grid-template-columns:5em minmax(0,1fr) 3.5em;gap:8px;align-items:center;font-size:15px;margin:6px 0}
+.bar i{display:block;height:14px;border-radius:7px;background:var(--mag)}.bar .tr{background:var(--bg);border-radius:7px}
+.bar span:last-child{text-align:end;font-variant-numeric:tabular-nums}
+</style>
+<section class="propband" id="prop"><div class="wrap">
+ <h2>誤差の伝播</h2>
+ <p class="help" style="margin-bottom:14px">式を入れると変数の欄ができます。各変数の誤差が互いに独立として、σ<sub>f</sub>² = Σ(∂f/∂x<sub>i</sub>·σ<sub>i</sub>)² で計算します。使える関数：sin cos tan asin acos atan exp ln log10 sqrt abs、定数 pi e、角度は deg を掛けると度→ラジアン（例 sin(30*deg)）。</p>
+ <div class="pgrid">
+  <div class="panel">
+   <label for="fx" style="margin-top:0">式</label><input id="fx" spellcheck="false" placeholder="例：g = 4*pi^2*L/T^2">
+   <p class="err" id="fx-err"></p>
+   <div id="vars"></div>
+  </div>
+  <div class="panel" aria-live="polite">
+   <div class="help" id="p-name">結果</div><div class="big" id="p-val">—</div><div class="help" id="p-rel"></div>
+   <div class="bars" id="p-bars"></div>
+   <div class="say" style="margin-top:14px"><p id="p-say"></p><div class="row" style="margin-top:8px"><button class="btn ghost" id="copy-p">文章をコピー</button></div></div>
+  </div>
+ </div>
+</div></section>
+
+<div id="toast" role="status" style="position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--ink);color:var(--bg);border-radius:10px;padding:10px 16px;display:none;z-index:9"></div>
+
+<script>
+{
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const KEY='labfit-v1';
+const SAMPLE={data:'I(mA)\tV(V)\tσV(V)\n10\t0.52\t0.03\n20\t1.01\t0.03\n30\t1.49\t0.03\n40\t2.03\t0.03\n50\t2.48\t0.03\n60\t3.02\t0.03\n70\t3.47\t0.03\n80\t4.05\t0.03',xn:'電流 I',xu:'mA',yn:'電圧 V',yu:'V',model:'line',useS:true,logx:false,logy:false,fx:'g = 4*pi^2*L/T^2',vals:{L:['0.995','0.001'],T:['2.003','0.005']},sample:true};
+let S;try{S={...SAMPLE,...JSON.parse(localStorage.getItem(KEY)||'{}')}}catch(e){S={...SAMPLE}}
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}};
+let tt=0;const toast=m=>{const t=$('toast');t.textContent=m;t.style.display='block';clearTimeout(tt);tt=setTimeout(()=>t.style.display='none',2500)};
+const copy=async(txt)=>{try{await navigator.clipboard.writeText(txt);toast('コピーしました')}catch(e){toast('コピーできませんでした。長押しで選択してください')}};
+
+/* ---------- 数値計算 ---------- */
+function solve(A,b){const n=b.length,M=A.map((r,i)=>[...r,b[i]]);
+ for(let c=0;c<n;c++){let p=c;for(let r=c+1;r<n;r++)if(Math.abs(M[r][c])>Math.abs(M[p][c]))p=r;
+  if(Math.abs(M[p][c])<1e-300)return null;[M[c],M[p]]=[M[p],M[c]];
+  for(let r=0;r<n;r++)if(r!==c){const f=M[r][c]/M[c][c];for(let k=c;k<=n;k++)M[r][k]-=f*M[c][k]}}
+ return M.map((r,i)=>r[n]/r[i])}
+function inv(A){const n=A.length,out=A.map(()=>[]);for(let j=0;j<n;j++){const e=A.map((_,i)=>i===j?1:0),c=solve(A,e);if(!c)return null;c.forEach((v,i)=>out[i][j]=v)}return out}
+const MODELS={
+ line:{k:'lin',np:2,names:['a','b'],basis:x=>[x,1],f:(x,p)=>p[0]*x+p[1],tex:'y = ax + b',py:'a*x + b'},
+ origin:{k:'lin',np:1,names:['a'],basis:x=>[x],f:(x,p)=>p[0]*x,tex:'y = ax',py:'a*x'},
+ poly2:{k:'lin',np:3,names:['a','b','c'],basis:x=>[x*x,x,1],f:(x,p)=>p[0]*x*x+p[1]*x+p[2],tex:'y = ax² + bx + c',py:'a*x**2 + b*x + c'},
+ exp:{k:'nl',np:2,names:['A','B'],f:(x,p)=>p[0]*Math.exp(p[1]*x),tex:'y = A·e^(Bx)',py:'A*np.exp(B*x)',need:'y'},
+ power:{k:'nl',np:2,names:['A','B'],f:(x,p)=>p[0]*Math.pow(x,p[1]),tex:'y = A·x^B',py:'A*x**B',need:'xy'}};
+function linfit(m,xs,ys,w){const n=m.np,A=Array.from({length:n},()=>Array(n).fill(0)),b=Array(n).fill(0);
+ xs.forEach((x,i)=>{const ph=m.basis(x);for(let r=0;r<n;r++){b[r]+=w[i]*ph[r]*ys[i];for(let c=0;c<n;c++)A[r][c]+=w[i]*ph[r]*ph[c]}});
+ const p=solve(A,b);return p&&{p,A}}
+function lm(m,p0,xs,ys,w){let p=p0.slice(),lam=1e-3;
+ const cost=q=>xs.reduce((s,x,i)=>{const r=ys[i]-m.f(x,q);return s+w[i]*r*r},0);
+ const jac=q=>xs.map(x=>q.map((v,j)=>{const h=Math.abs(v)*1e-7+1e-10,a=q.slice(),c=q.slice();a[j]+=h;c[j]-=h;return(m.f(x,a)-m.f(x,c))/(2*h)}));
+ let C=cost(p);
+ for(let it=0;it<300;it++){const J=jac(p),n=p.length,A=Array.from({length:n},()=>Array(n).fill(0)),g=Array(n).fill(0);
+  xs.forEach((x,i)=>{const r=ys[i]-m.f(x,p);for(let a=0;a<n;a++){g[a]+=w[i]*J[i][a]*r;for(let c=0;c<n;c++)A[a][c]+=w[i]*J[i][a]*J[i][c]}});
+  const Ad=A.map((r,a)=>r.map((v,c)=>a===c?v*(1+lam):v)),dp=solve(Ad,g);if(!dp)break;
+  const pn=p.map((v,i)=>v+dp[i]),Cn=cost(pn);
+  if(isFinite(Cn)&&Cn<C){const done=Math.abs(C-Cn)<1e-14*Math.max(C,1e-300);p=pn;C=Cn;lam=Math.max(lam/10,1e-12);if(done)break}else{lam*=10;if(lam>1e14)break}}
+ const J=jac(p),n=p.length,A=Array.from({length:n},()=>Array(n).fill(0));xs.forEach((x,i)=>{for(let a=0;a<n;a++)for(let c=0;c<n;c++)A[a][c]+=w[i]*J[i][a]*J[i][c]});
+ return{p,A}}
+function fit(model,pts,useS){
+ const m=MODELS[model];if(!m)return null;
+ const P=pts.filter(q=>(m.need?.includes('y')?q.y>0:true)&&(m.need?.includes('x')?q.x>0:true));
+ if(P.length<m.np+1)return{err:`このモデルには${m.need?'正の値の':''}データ点が${m.np+1}個以上必要です`};
+ const xs=P.map(q=>q.x),ys=P.map(q=>q.y),hasS=useS&&P.every(q=>q.sy>0||q.sx>0);
+ let w=P.map(q=>hasS?1/Math.max(q.sy**2,1e-300):1),res=null;
+ const run=()=>{if(m.k==='lin')return linfit(m,xs,ys,w);
+  // 初期値：対数をとった直線近似から
+  const lx=m.need==='xy'?xs.map(Math.log):xs,ly=ys.map(Math.log),l=linfit(MODELS.line,lx,ly,ys.map(()=>1));if(!l)return null;
+  return lm(m,[Math.exp(l.p[1]),l.p[0]],xs,ys,w)};
+ const iters=hasS&&P.some(q=>q.sx>0)?4:1;
+ for(let k=0;k<iters;k++){res=run();if(!res)return{err:'計算できませんでした（データが一直線上に並びすぎている可能性）'};
+  if(iters>1){const d=x=>{const h=Math.abs(x)*1e-6+1e-9;return(m.f(x+h,res.p)-m.f(x-h,res.p))/(2*h)};w=P.map(q=>1/Math.max((q.sy||0)**2+(d(q.x)*(q.sx||0))**2,1e-300))}}
+ const n=P.length,dof=n-m.np,r=P.map(q=>q.y-m.f(q.x,res.p)),chi=r.reduce((s,v,i)=>s+w[i]*v*v,0);
+ const cov0=inv(res.A);if(!cov0)return{err:'不確かさを計算できませんでした'};
+ const scale=hasS?1:(dof>0?chi/dof:NaN),se=cov0.map((row,i)=>Math.sqrt(Math.abs(row[i]*scale)));
+ const ym=ys.reduce((a,b)=>a+b,0)/n,sst=ys.reduce((s,y)=>s+(y-ym)**2,0),ssr=r.reduce((s,v)=>s+v*v,0);
+ return{m,p:res.p,se,r2:sst>0?1-ssr/sst:NaN,chi2nu:hasS&&dof>0?chi/dof:null,n,dof,hasS,usedSx:iters>1,P,dropped:pts.length-P.length}}
+
+/* ---------- 有効数字 ---------- */
+const sup=n=>String(n).replace(/[-0-9]/g,c=>'⁻⁰¹²³⁴⁵⁶⁷⁸⁹'['-0123456789'.indexOf(c)]);
+function pm(v,s){
+ if(!isFinite(v))return{txt:'—',v:'—',s:''};
+ if(!(s>0)||!isFinite(s)){const t=Number(v.toPrecision(4));return{txt:String(t),v:String(t),s:''}}
+ const e=Math.floor(Math.log10(Math.max(Math.abs(v),s))),useE=(e>=4||e<=-3)?e:0;
+ const vv=v/10**useE,ss=s/10**useE,es=Math.floor(Math.log10(ss)),lead=ss/10**es,sig=lead<3?2:1,dp=Math.max(0,sig-1-es);
+ const rs=Number(ss.toFixed(dp))||ss,vf=vv.toFixed(dp),sf=rs.toFixed(dp);
+ const tail=useE?` × 10${sup(useE)}`:'';
+ return{txt:useE?`(${vf} ± ${sf})${tail}`:`${vf} ± ${sf}`,v:vf,s:sf,tail,wrap:!!useE}}
+const unitOf=(name,m,xu,yu)=>{const d=(a,b)=>!a&&!b?'':!b?a:`${a||'1'}/${b}`;
+ if(m===MODELS.line)return name==='a'?d(yu,xu):yu;
+ if(m===MODELS.origin)return d(yu,xu);
+ if(m===MODELS.poly2)return name==='a'?d(yu,xu?xu+'²':''):name==='b'?d(yu,xu):yu;
+ if(m===MODELS.exp)return name==='A'?yu:(xu?xu+'⁻¹':'');
+ return''};
+
+/* ---------- データ ---------- */
+function parse(txt){const pts=[],bad=[];let cols=0;
+ txt.split(/\r?\n/).forEach((ln,i)=>{const s=ln.trim().replace(/，/g,',').replace(/．/g,'.');if(!s||s[0]==='#')return;
+  const t=s.split(/[\t,;]+|\s+/).filter(Boolean),n=t.map(Number);
+  if(n.length<2||n.slice(0,2).some(v=>!isFinite(v))){if(pts.length||i>0&&!/[^\d\s.,eE+\-]/.test(s))bad.push(i+1);return}
+  cols=Math.max(cols,n.length);pts.push({x:n[0],y:n[1],sy:isFinite(n[2])?Math.abs(n[2]):0,sx:isFinite(n[3])?Math.abs(n[3]):0})});
+ return{pts,bad,cols}}
+
+/* ---------- グラフ ---------- */
+const nice=(lo,hi,n)=>{const span=hi-lo||Math.abs(hi)||1,raw=span/n,p=10**Math.floor(Math.log10(raw)),m=raw/p,st=(m<1.5?1:m<3?2:m<7?5:10)*p,out=[];
+ for(let v=Math.ceil(lo/st)*st;v<=hi+st*1e-9;v+=st)out.push(Math.abs(v)<st*1e-9?0:v);return out};
+const lbl=v=>{if(v===0)return'0';const a=Math.abs(v);return a>=1e5||a<1e-3?v.toExponential(1).replace('e+','e'):String(Number(v.toPrecision(6)))};
+function svgPlot(W,o){const{pts,F,xn,yn,logx,logy,col}=o,H1=Math.round(Math.min(440,Math.max(260,W*0.6))),H2=F?Math.round(H1*0.34):0,ml=66,mr=18,mt=14,mb=46,gap=F?28:0,H=H1+gap+H2;
+ const tx=v=>logx?Math.log10(v):v,ty=v=>logy?Math.log10(v):v,ok=q=>(!logx||q.x>0)&&(!logy||q.y>0),P=pts.filter(ok);
+ if(!P.length)return`<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="200" viewBox="0 0 ${W} 200"><text x="${W/2}" y="100" text-anchor="middle" fill="${col.mut}" font-size="16">データを入れるとグラフが出ます</text></svg>`;
+ let x0=Math.min(...P.map(q=>tx(q.x-(logx?0:q.sx)))),x1=Math.max(...P.map(q=>tx(q.x+q.sx))),y0=Math.min(...P.map(q=>ty(logy?q.y:q.y-q.sy))),y1=Math.max(...P.map(q=>ty(q.y+q.sy)));
+ if(F){for(let k=0;k<=60;k++){const x=x0+(x1-x0)*k/60,xv=logx?10**x:x,yv=F.f(xv);if(isFinite(ty(yv))){y0=Math.min(y0,ty(yv));y1=Math.max(y1,ty(yv))}}}
+ const px=(x1-x0||1)*0.06,py=(y1-y0||1)*0.08;x0-=px;x1+=px;y0-=py;y1+=py;
+ const X=v=>ml+(tx(v)-x0)/(x1-x0)*(W-ml-mr),Y=v=>mt+(1-(ty(v)-y0)/(y1-y0))*(H1-mt-mb);
+ const ticks=(a,b,log)=>log?(()=>{const o=[];for(let e=Math.floor(a);e<=Math.ceil(b);e++)[1,2,5].forEach(m=>{const v=Math.log10(m*10**e);if(v>=a&&v<=b&&(m===1||b-a<2.5))o.push(m*10**e)});return o})():nice(a,b,W<500?4:7);
+ const xt=ticks(x0,x1,logx),yt=ticks(y0,y1,logy),f=n=>n.toFixed(1);let s=`<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" font-family="Overpass, 'Hiragino Sans', 'Noto Sans JP', sans-serif"><rect width="${W}" height="${H}" fill="${col.bg}"/>`;
+ xt.forEach(v=>{s+=`<line x1="${f(X(v))}" x2="${f(X(v))}" y1="${mt}" y2="${H1-mb}" stroke="${col.grid}"/><text x="${f(X(v))}" y="${H1-mb+20}" text-anchor="middle" font-size="13" fill="${col.mut}">${lbl(v)}</text>`});
+ yt.forEach(v=>{s+=`<line x1="${ml}" x2="${W-mr}" y1="${f(Y(v))}" y2="${f(Y(v))}" stroke="${col.grid}"/><text x="${ml-8}" y="${f(Y(v)+4)}" text-anchor="end" font-size="13" fill="${col.mut}">${lbl(v)}</text>`});
+ s+=`<rect x="${ml}" y="${mt}" width="${W-ml-mr}" height="${H1-mt-mb}" fill="none" stroke="${col.ink}" stroke-width="1.2"/>`;
+ s+=`<text x="${(ml+W-mr)/2}" y="${H1-6}" text-anchor="middle" font-size="15" fill="${col.ink}">${esc(xn)}</text><text transform="translate(16 ${(mt+H1-mb)/2}) rotate(-90)" text-anchor="middle" font-size="15" fill="${col.ink}">${esc(yn)}</text>`;
+ if(F){let d='';const N=200;for(let k=0;k<=N;k++){const x=x0+(x1-x0)*k/N,xv=logx?10**x:x,yv=F.f(xv);if(!isFinite(yv)||logy&&yv<=0){continue}const yy=Y(yv);if(yy<mt-50||yy>H1-mb+50)continue;d+=(d?'L':'M')+f(X(xv))+' '+f(yy)}
+  s+=`<clipPath id="c"><rect x="${ml}" y="${mt}" width="${W-ml-mr}" height="${H1-mt-mb}"/></clipPath><path d="${d}" fill="none" stroke="${col.fit}" stroke-width="2.2" clip-path="url(#c)"/>`}
+ const bar=(xa,ya,xb,yb)=>`<line x1="${f(xa)}" y1="${f(ya)}" x2="${f(xb)}" y2="${f(yb)}" stroke="${col.pt}" stroke-width="1.3"/>`;
+ P.forEach(q=>{const cx=X(q.x),cy=Y(q.y);
+  if(q.sy>0){const a=Y(logy?Math.max(q.y-q.sy,q.y*1e-3):q.y-q.sy),b=Y(q.y+q.sy);s+=bar(cx,a,cx,b)+bar(cx-4,a,cx+4,a)+bar(cx-4,b,cx+4,b)}
+  if(q.sx>0){const a=X(logx?Math.max(q.x-q.sx,q.x*1e-3):q.x-q.sx),b=X(q.x+q.sx);s+=bar(a,cy,b,cy)+bar(a,cy-4,a,cy+4)+bar(b,cy-4,b,cy+4)}
+  s+=`<circle cx="${f(cx)}" cy="${f(cy)}" r="4.2" fill="${col.pt}"/>`});
+ if(F){const tw=t=>[...t].reduce((a,c)=>a+(c.charCodeAt(0)>255?13:7.4),0),lw=Math.min(36+Math.max(tw('測定値'),tw(F.label)),W-ml-mr-12),lh=44;
+  const box=(x,y)=>P.filter(q=>{const cx=X(q.x),cy=Y(q.y);return cx>x-8&&cx<x+lw+8&&cy>y-8&&cy<y+lh+8}).length;
+  const cands=[[ml+10,mt+10],[W-mr-10-lw,H1-mb-10-lh],[W-mr-10-lw,mt+10],[ml+10,H1-mb-10-lh]],[lx0,ly0]=cands.map(c=>[...c,box(...c)]).sort((a,b)=>a[2]-b[2])[0];const lx=lx0+6,ly=ly0+4;
+  s+=`<rect x="${lx-6}" y="${ly-4}" width="${lw}" height="${lh}" rx="4" fill="${col.bg}" stroke="${col.grid}"/><circle cx="${lx+10}" cy="${ly+8}" r="4.2" fill="${col.pt}"/><text x="${lx+26}" y="${ly+13}" font-size="13" fill="${col.ink}">測定値</text><line x1="${lx}" x2="${lx+20}" y1="${ly+28}" y2="${ly+28}" stroke="${col.fit}" stroke-width="2.2"/><text x="${lx+26}" y="${ly+33}" font-size="13" fill="${col.ink}">${esc(F.label)}</text>`}
+ if(F){const t0=H1+gap,rs=P.map(q=>({x:q.x,r:q.y-F.f(q.x),s:q.sy})),rm=Math.max(...rs.map(o=>Math.abs(o.r)+o.s),1e-300)*1.15,Yr=v=>t0+(1-(v+rm)/(2*rm))*(H2-8);
+  s+=`<rect x="${ml}" y="${t0}" width="${W-ml-mr}" height="${H2-8}" fill="none" stroke="${col.ink}" stroke-width="1.2"/><line x1="${ml}" x2="${W-mr}" y1="${f(Yr(0))}" y2="${f(Yr(0))}" stroke="${col.fit}" stroke-dasharray="5 4"/><text x="${ml-8}" y="${t0+14}" text-anchor="end" font-size="12" fill="${col.mut}">${lbl(Number(rm.toPrecision(2)))}</text><text x="${ml-8}" y="${t0+H2-10}" text-anchor="end" font-size="12" fill="${col.mut}">${lbl(-Number(rm.toPrecision(2)))}</text><text transform="translate(16 ${t0+(H2-8)/2}) rotate(-90)" text-anchor="middle" font-size="13" fill="${col.ink}">残差</text>`;
+  rs.forEach(o=>{const cx=X(o.x),cy=Yr(o.r);if(o.s>0)s+=bar(cx,Yr(o.r-o.s),cx,Yr(o.r+o.s));s+=`<circle cx="${f(cx)}" cy="${f(cy)}" r="3.6" fill="${col.pt}"/>`})}
+ return s+'</svg>'}
+const css=v=>getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+const screenCol=()=>{const probe=$('plot');const g=n=>{probe.style.color=`var(${n})`;return getComputedStyle(probe).color};const c={bg:g('--card'),ink:g('--ink'),mut:g('--mut'),grid:g('--grid'),fit:g('--mag'),pt:g('--ink')};probe.style.color='';return c};
+const MONO={bg:'#ffffff',ink:'#000000',mut:'#333333',grid:'#dddddd',fit:'#000000',pt:'#000000'},COLOR={bg:'#ffffff',ink:'#13242e',mut:'#4f6470',grid:'#e9dcc7',fit:'#c4106f',pt:'#13242e'};
+
+/* ---------- 描画 ---------- */
+let last=null;
+function axisName(n,u){return n?(u?`${n} [${u}]`:n):(u?`[${u}]`:'')}
+function update(){
+ const d=parse(S.data);$('data-err').textContent=d.bad.length?`${d.bad.slice(0,5).join('、')}行目を読めませんでした（数値が2つ以上ある行だけ使います）`:'';
+ $('sample-note').hidden=!S.sample;
+ const hasErr=d.pts.some(q=>q.sy>0);$('useS').disabled=!hasErr;$('w-help').style.opacity=hasErr?1:.6;
+ const xn=axisName(S.xn,S.xu),yn=axisName(S.yn,S.yu),useS=S.useS&&hasErr;
+ let R=null,F=null;
+ if(S.model!=='none'&&d.pts.length){R=fit(S.model,d.pts,useS);if(R&&!R.err)F={f:x=>R.m.f(x,R.p),label:'近似 '+R.m.tex}}
+ last={d,R,F,xn,yn};
+ const W=$('plot').parentElement.clientWidth-24;$('plot').outerHTML=svgPlot(W,{pts:d.pts,F,xn,yn,logx:S.logx,logy:S.logy,col:screenCol()}).replace('<svg ','<svg id="plot" role="img" aria-label="測定値と近似曲線のグラフ" ');
+ const box=$('res');
+ if(!R){box.innerHTML=`<div class="stat"><div class="k">データ点</div><div class="v">${d.pts.length}</div></div>`;$('say').textContent=d.pts.length?'近似なしで点だけを表示しています。':'データを入れてください。';pyCode(d,null,xn,yn);return}
+ if(R.err){box.innerHTML=`<div class="stat"><div class="k">近似できません</div><div class="v" style="font-size:16px">${esc(R.err)}</div></div>`;$('say').textContent='';pyCode(d,null,xn,yn);return}
+ const items=R.m.names.map((nm,i)=>{const f=pm(R.p[i],R.se[i]),u=unitOf(nm,R.m,S.xu,S.yu);return{nm,f,u}});
+ box.innerHTML=items.map(o=>`<div class="stat"><div class="k">${esc(o.nm)}</div><div class="v">${esc(o.f.txt)} <small>${esc(o.u)}</small></div></div>`).join('')+
+  `<div class="stat"><div class="k">決定係数 R²</div><div class="v">${isFinite(R.r2)?R.r2.toFixed(4):'—'}</div></div>`+
+  (R.chi2nu!=null?`<div class="stat"><div class="k">χ²/自由度（${R.dof}）</div><div class="v">${R.chi2nu.toPrecision(3)}</div></div>`:'')+
+  `<div class="stat"><div class="k">データ点</div><div class="v">${R.n}${R.dropped?` <small>（${R.dropped}点は0以下で除外）</small>`:''}</div></div>`;
+ const kind={line:'直線',origin:'原点を通る直線',poly2:'2次関数',exp:'指数関数',power:'べき関数'}[S.model];
+ const how=R.hasS?(R.usedSx?'x と y の誤差を考慮した重み付き最小二乗法':'y の誤差で重み付けした最小二乗法'):'最小二乗法';
+ const ps=items.map(o=>`${o.nm} = ${o.f.txt}${o.u?' '+o.u:''}`).join('、');
+ let say=`${how}により、測定値を${kind} ${R.m.tex} で近似した。その結果、${ps} を得た。決定係数は R² = ${isFinite(R.r2)?R.r2.toFixed(4):'—'} であった。`;
+ if(R.chi2nu!=null)say+=`また、χ²/自由度 = ${R.chi2nu.toPrecision(3)} であった${R.chi2nu>3?'（1より大きく、誤差を小さく見積もっているか、モデルが合っていない可能性がある）':R.chi2nu<0.3?'（1よりかなり小さく、誤差を大きく見積もっている可能性がある）':''}。`;
+ $('say').textContent=say;pyCode(d,R,xn,yn);
+}
+function pyCode(d,R,xn,yn){const P=d.pts,arr=k=>'['+P.map(q=>q[k]).join(', ')+']',hasS=R?.hasS;
+ const m=R?.m,args=m?m.names.join(', '):'';
+ let c=`import numpy as np\nimport matplotlib.pyplot as plt\n# import japanize_matplotlib  # 日本語を表示するとき\n${m?'from scipy.optimize import curve_fit\n':''}\nx = np.array(${arr('x')})\ny = np.array(${arr('y')})\n`;
+ const anyS=P.some(q=>q.sy>0);if(anyS)c+=`sy = np.array(${arr('sy')})  # y の誤差\n`;
+ if(m){c+=`\ndef f(x, ${args}):\n    return ${m.py}\n\n`;
+  const p0=m.k==='nl'?`, p0=[${R.p.map(v=>Number(v.toPrecision(3))).join(', ')}]`:'';
+  c+=`popt, pcov = curve_fit(f, x, y${hasS?', sigma=sy, absolute_sigma=True':''}${p0})\nperr = np.sqrt(np.diag(pcov))\nfor name, v, e in zip(${JSON.stringify(m.names)}, popt, perr):\n    print(f"{name} = {v:.6g} ± {e:.2g}")\n\nresid = y - f(x, *popt)\nr2 = 1 - np.sum(resid**2) / np.sum((y - y.mean())**2)\nprint(f"R^2 = {r2:.4f}")\n`}
+ c+=`\nfig, ax = plt.subplots(figsize=(6, 4))\nax.errorbar(x, y${anyS?', yerr=sy':''}, fmt="o", color="black", capsize=3, label="測定値")\n`;
+ if(m)c+=`xs = np.linspace(x.min(), x.max(), 300)\nax.plot(xs, f(xs, *popt), color="black", label="近似")\n`;
+ if(S.logx)c+=`ax.set_xscale("log")\n`;if(S.logy)c+=`ax.set_yscale("log")\n`;
+ c+=`ax.set_xlabel(${JSON.stringify(xn)})\nax.set_ylabel(${JSON.stringify(yn)})\nax.legend()\nfig.tight_layout()\nfig.savefig("fit.png", dpi=300)\nplt.show()\n`;
+ $('pycode').textContent=c}
+
+/* ---------- 誤差の伝播 ---------- */
+const FN={sin:Math.sin,cos:Math.cos,tan:Math.tan,asin:Math.asin,acos:Math.acos,atan:Math.atan,exp:Math.exp,ln:Math.log,log:Math.log,log10:Math.log10,sqrt:Math.sqrt,abs:Math.abs};
+const CONST={pi:Math.PI,e:Math.E,deg:Math.PI/180};
+function compile(src){let i=0;const t=[];const re=/\s*(?:(\d+\.?\d*(?:[eE][+-]?\d+)?|\.\d+(?:[eE][+-]?\d+)?)|([A-Za-z_\u0370-\u03ff\u00b5][\w\u0370-\u03ff\u00b5']*)|(\*\*|[-+*/^(),×÷·]))/y;
+ const s=src.replace(/\s+$/,'');while(i<s.length){re.lastIndex=i;const m=re.exec(s);if(!m)throw`「${s.slice(i,i+6)}」が読めません`;i=re.lastIndex;
+  if(m[1])t.push({n:+m[1]});else if(m[2])t.push({id:m[2]});else t.push({op:{'**':'^','×':'*','÷':'/','·':'*'}[m[3]]||m[3]})}
+ let k=0;const peek=()=>t[k],take=()=>t[k++],is=o=>peek()&&peek().op===o;const vars=new Set();
+ const prim=()=>{const a=take();if(!a)throw'式が途中で終わっています';
+  if(a.n!=null)return()=>a.n;
+  if(a.op==='('){const e=expr();if(!is(')'))throw'「)」が足りません';take();return e}
+  if(a.op==='-'){const e=pow();return v=>-e(v)}
+  if(a.op==='+')return pow();
+  if(a.id){if(is('(')){const f=FN[a.id];if(!f)throw`関数「${a.id}」は使えません`;take();const e=expr();if(!is(')'))throw'「)」が足りません';take();return v=>f(e(v))}
+   if(a.id in CONST)return()=>CONST[a.id];vars.add(a.id);return v=>v[a.id]}
+  throw`「${a.op}」の位置がおかしいです`};
+ const pow=()=>{const b=prim();if(is('^')){take();const e=unary();return v=>Math.pow(b(v),e(v))}return b};
+ const unary=()=>{if(is('-')){take();const e=unary();return v=>-e(v)}if(is('+')){take();return unary()}return pow()};
+ const term=()=>{let a=unary();for(;;){if(is('*')){take();const b=unary(),x=a;a=v=>x(v)*b(v)}else if(is('/')){take();const b=unary(),x=a;a=v=>x(v)/b(v)}else if(peek()&&(peek().id||peek().n!=null||peek().op==='(')){const b=unary(),x=a;a=v=>x(v)*b(v)}else return a}};
+ const expr=()=>{let a=term();for(;;){if(is('+')){take();const b=term(),x=a;a=v=>x(v)+b(v)}else if(is('-')){take();const b=term(),x=a;a=v=>x(v)-b(v)}else return a}};
+ const f=expr();if(k<t.length)throw`「${t[k].op||t[k].id||t[k].n}」以降が読めません`;return{f,vars:[...vars]}}
+function prop(){
+ const raw=S.fx||'',mm=raw.match(/^\s*([^=]+?)\s*=(.*)$/),name=mm?mm[1].trim():'f',body=mm?mm[2]:raw;
+ $('p-name').textContent=name+' の値';
+ let C;try{if(!body.trim())throw'式を入れてください';C=compile(body);$('fx-err').textContent=''}catch(e){$('fx-err').textContent=String(e);$('p-val').textContent='—';$('p-rel').textContent='';$('p-bars').innerHTML='';$('p-say').textContent='';return}
+ S.vals=S.vals||{};const V=$('vars');
+ const want=C.vars.join('|');if(V.dataset.k!==want){V.dataset.k=want;V.innerHTML=C.vars.map(v=>{const o=S.vals[v]||['',''];return`<div class="vrow"><b>${esc(v)}</b><input data-v="${esc(v)}" data-i="0" inputmode="decimal" value="${esc(o[0])}" aria-label="${esc(v)} の値" placeholder="値"><span style="text-align:center">±</span><input data-v="${esc(v)}" data-i="1" inputmode="decimal" value="${esc(o[1])}" aria-label="${esc(v)} の誤差" placeholder="誤差"></div>`}).join('')}
+ const val={},sig={};let miss=[];C.vars.forEach(v=>{const o=S.vals[v]||['',''],a=parseFloat(o[0]),b=parseFloat(o[1]);if(!isFinite(a))miss.push(v);val[v]=a;sig[v]=isFinite(b)?Math.abs(b):0});
+ if(miss.length){$('p-val').textContent='—';$('p-rel').textContent=`${miss.join('、')} の値を入れてください`;$('p-bars').innerHTML='';$('p-say').textContent='';return}
+ const f0=C.f(val);if(!isFinite(f0)){$('p-val').textContent='計算できません';$('p-rel').textContent='0で割っている、または関数の定義域の外です';$('p-bars').innerHTML='';$('p-say').textContent='';return}
+ const parts=C.vars.map(v=>{const h=Math.abs(val[v])*1e-6+1e-12,a={...val},b={...val};a[v]+=h;b[v]-=h;const d=(C.f(a)-C.f(b))/(2*h);return{v,d,c:(d*sig[v])**2}});
+ const s2=parts.reduce((s,p)=>s+p.c,0),sf=Math.sqrt(s2),F=pm(f0,sf);
+ $('p-val').textContent=F.txt;$('p-rel').textContent=sf>0?`相対誤差 ${(sf/Math.abs(f0)*100).toPrecision(2)} %`:'誤差が入っていません';
+ $('p-bars').innerHTML=sf>0?'<div class="help">誤差への寄与</div>'+parts.map(p=>{const w=p.c/s2*100;return`<div class="bar"><b>${esc(p.v)}</b><span class="tr"><i style="width:${w.toFixed(1)}%"></i></span><span>${w.toFixed(0)}%</span></div>`}).join(''):'';
+ const top=[...parts].sort((a,b)=>b.c-a.c)[0];
+ $('p-say').textContent=sf>0?`誤差の伝播則 σ${name}² = Σ(∂${name}/∂xᵢ·σᵢ)² より、${name} = ${F.txt} を得た。${name} の誤差には ${top.v} の誤差の寄与が最も大きく、全体の ${(top.c/s2*100).toFixed(0)}% を占める。`:`${name} = ${Number(f0.toPrecision(6))}`;
+}
+
+/* ---------- 入力 ---------- */
+const bind=(id,k,type)=>{const el=$(id);if(type==='c')el.checked=!!S[k];else el.value=S[k]??'';el.addEventListener(type==='c'?'change':'input',()=>{S[k]=type==='c'?el.checked:el.value;if(id==='data')S.sample=false;save();update()})};
+bind('data','data');bind('xn','xn');bind('xu','xu');bind('yn','yn');bind('yu','yu');bind('model','model','s');bind('useS','useS','c');bind('logx','logx','c');bind('logy','logy','c');
+$('model').addEventListener('change',()=>{S.model=$('model').value;save();update()});
+$('fx').value=S.fx||'';$('fx').addEventListener('input',()=>{S.fx=$('fx').value;save();prop()});
+$('vars').addEventListener('input',e=>{const t=e.target;if(!t.dataset.v)return;S.vals=S.vals||{};const o=(S.vals[t.dataset.v]||['','']).slice();o[+t.dataset.i]=t.value;S.vals[t.dataset.v]=o;save();prop()});
+$('clear').addEventListener('click',()=>{S.data='';S.sample=false;$('data').value='';save();update();$('data').focus()});
+$('file').addEventListener('change',async e=>{const f=e.target.files?.[0];e.target.value='';if(!f)return;try{let t=await f.text();if(/\uFFFD/.test(t)){try{t=new TextDecoder('shift_jis').decode(await f.arrayBuffer())}catch(_){}}S.data=t;S.sample=false;$('data').value=t;save();update();toast(`${f.name} を読み込みました`)}catch(_){toast('読み込めませんでした')}});
+$('copy-say').addEventListener('click',()=>copy($('say').textContent));$('copy-p').addEventListener('click',()=>copy($('p-say').textContent));$('copy-py').addEventListener('click',()=>copy($('pycode').textContent));
+let dl=null;window.claude?.use?.('downloads')?.then(x=>{dl=x}).catch(()=>{});
+$('png').addEventListener('click',async()=>{if(!last)return;const msg=$('png-msg');msg.textContent='';
+ const svg=svgPlot(800,{pts:last.d.pts,F:last.F,xn:last.xn,yn:last.yn,logx:S.logx,logy:S.logy,col:$('mono').checked?MONO:COLOR});
+ const img=new Image(),sc=3;img.onload=async()=>{const c=document.createElement('canvas');c.width=img.width*sc;c.height=img.height*sc;const g=c.getContext('2d');g.scale(sc,sc);g.drawImage(img,0,0);
+  c.toBlob(async b=>{if(!b){msg.textContent='画像を作れませんでした';return}
+   if(dl){try{await dl.save({filename:'fit.png',data:b});msg.textContent='fit.png を保存しました（Wordには「挿入→画像」で貼れます）';return}catch(e){}}
+   if(window.top===window){const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download='fit.png';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),4000);msg.textContent='fit.png を保存しました（Wordには「挿入→画像」で貼れます）';return}
+   try{await navigator.clipboard.write([new ClipboardItem({'image/png':b})]);msg.textContent='画像をクリップボードにコピーしました。Wordに貼り付けられます'}catch(e){msg.textContent='この環境では保存できませんでした。グラフを長押し（右クリック）して画像として保存してください'}},'image/png')};
+ img.onerror=()=>{msg.textContent='画像を作れませんでした'};img.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(svg)});
+let lw=0;const ro=new ResizeObserver(()=>{const w=$('plot').parentElement.clientWidth;if(w!==lw){lw=w;update()}});ro.observe($('plot').parentElement);
+addEventListener('claude:export',e=>e.detail?.setRows?.('#res',(last?.d.pts||[]).map(q=>({x:q.x,y:q.y,'yの誤差':q.sy||'','xの誤差':q.sx||''}))));
+update();prop();
+}
+</script>
+</body>
+</html>
